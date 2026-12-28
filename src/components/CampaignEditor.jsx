@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/AuthContext';
-import { supabase } from '@/lib/supabaseClient';
+import { createFrame } from '@/lib/campaignData';
 import { logger } from '@/lib/logger';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
@@ -18,7 +18,7 @@ const formatDateTime = (dateStr) => {
 };
 
 export default function CampaignEditor({ campaign, onClose, onUpdate }) {
-  const { user } = useAuth();
+  const { user, supabase } = useAuth();
   
   const [title, setTitle] = useState(campaign.title || '');
   const [description, setDescription] = useState(campaign.description || '');
@@ -29,46 +29,11 @@ export default function CampaignEditor({ campaign, onClose, onUpdate }) {
   const [framePreview, setFramePreview] = useState(campaign.frame_url || '');
   
   const [submitting, setSubmitting] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-
-  // Handle transparent PNG verification
-  const handleFileChange = (file) => {
-    if (!file) return;
-
-    if (file.type !== 'image/png') {
-      alert('Invalid file format. The campaign frame overlay MUST be a transparent PNG file.');
-      return;
-    }
-
-    setFrameFile(file);
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setFramePreview(reader.result);
-      logger.debug('CampaignEditor', 'New frame PNG loaded for preview');
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleDragOver = (e) => {
-    e.preventDefault();
-    setDragOver(true);
-  };
-
-  const handleDragLeave = () => {
-    setDragOver(false);
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileChange(e.dataTransfer.files[0]);
-    }
-  };
+  const [frameBusy, setFrameBusy] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!user) return;
+    if (!user || frameBusy) return;
 
     // Strict validation checks
     if (!title.trim()) return alert('Please enter a campaign title.');
@@ -80,63 +45,7 @@ export default function CampaignEditor({ campaign, onClose, onUpdate }) {
     logger.info('CampaignEditor', 'Submitting campaign updates', { id: campaign.id, title });
 
     try {
-      let finalFrameUrl = campaign.frame_url;
-
-      // 1. Upload new frame PNG if user selected one
-      if (frameFile) {
-        const fileExt = frameFile.name.split('.').pop();
-        // Path matches format frames/USER_ID/slug_timestamp.png to bypass storage RLS
-        const fileName = `${user.id}/${campaign.slug}_${Date.now()}.${fileExt}`;
-        const filePath = `frames/${fileName}`;
-
-        logger.info('CampaignEditor', 'Uploading new frame to storage path:', filePath);
-
-        const { error: uploadError } = await supabase.storage
-          .from('campaign-frames')
-          .upload(filePath, frameFile, {
-            cacheControl: '3600',
-            upsert: true
-          });
-
-        if (uploadError) throw uploadError;
-
-        const { data: { publicUrl } } = supabase.storage
-          .from('campaign-frames')
-          .getPublicUrl(filePath);
-
-        finalFrameUrl = publicUrl;
-        logger.info('CampaignEditor', 'New frame uploaded, CDN URL:', publicUrl);
-      }
-
-      // 2. Perform DB update
-      const updatedFields = {
-        title: title.trim(),
-        description: description.trim(),
-        frame_url: finalFrameUrl,
-        start_date: new Date(startDate).toISOString(),
-        end_date: new Date(endDate).toISOString(),
-        is_public: isPublic
-      };
-
-      const { data: updatedCampaign, error: dbError } = await supabase
-        .from('campaigns')
-        .update(updatedFields)
-        .eq('id', campaign.id)
-        .select()
-        .single();
-
-      if (dbError) throw dbError;
-
-      logger.info('CampaignEditor', 'Campaign successfully updated in Supabase', campaign.slug);
-      alert('Campaign updated successfully!');
-      
-      // Update parent component instantly
-      onUpdate(updatedCampaign);
-    } catch (err) {
-      logger.warn('CampaignEditor', 'Database connection failed, editing campaign locally', err.message);
-
-      // Fallback: update inside Local Storage
-      try {
+      if (!supabase) {
         const localCampaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
         const exists = localCampaigns.some(c => c.id === campaign.id);
 
@@ -164,12 +73,65 @@ export default function CampaignEditor({ campaign, onClose, onUpdate }) {
           
           onUpdate(updatedCampaignObj);
         } else {
-          throw err; // If not found in local storage either, bubble up the error
+          throw new Error('Campaign not found');
         }
-      } catch (localErr) {
-        logger.error('CampaignEditor', 'Local storage update failed', localErr);
-        alert('Failed to update campaign. Please verify connection and try again.');
+        return;
       }
+      let frameId = campaign.frame_id;
+
+      // 1. Upload new frame PNG if user selected one
+      if (frameFile) {
+        const fileExt = frameFile.name.split('.').pop();
+        // Path matches format frames/USER_ID/slug_timestamp.png to bypass storage RLS
+        const fileName = `${user.id}/${campaign.slug}_${Date.now()}.${fileExt}`;
+        const filePath = `frames/${fileName}`;
+
+        logger.info('CampaignEditor', 'Uploading new frame to storage path:', filePath);
+
+        const { error: uploadError } = await supabase.storage
+          .from('campaign-frames')
+          .upload(filePath, frameFile, {
+            cacheControl: '3600',
+            upsert: true
+          });
+
+        if (uploadError) throw uploadError;
+
+        const { data: { publicUrl } } = supabase.storage
+          .from('campaign-frames')
+          .getPublicUrl(filePath);
+
+        frameId = await createFrame(publicUrl, user.id, isPublic);
+        logger.info('CampaignEditor', 'New frame uploaded, CDN URL:', publicUrl);
+      }
+
+      // 2. Perform DB update
+      const updatedFields = {
+        title: title.trim(),
+        description: description.trim(),
+        frame_id: frameId,
+        start_date: new Date(startDate).toISOString(),
+        end_date: new Date(endDate).toISOString(),
+        is_public: isPublic
+      };
+
+      const { data: updatedCampaign, error: dbError } = await supabase
+        .from('campaigns')
+        .update(updatedFields)
+        .eq('id', campaign.id)
+        .select()
+        .single();
+
+      if (dbError) throw dbError;
+
+      logger.info('CampaignEditor', 'Campaign successfully updated in Supabase', campaign.slug);
+      alert('Campaign updated successfully!');
+      
+      // Update parent component instantly
+      onUpdate({ ...updatedCampaign, frame_url: framePreview });
+    } catch (error) {
+      logger.error('CampaignEditor', 'Campaign update failed', error);
+      alert('Failed to update campaign. Please verify connection and try again.');
     } finally {
       setSubmitting(false);
     }
@@ -180,7 +142,7 @@ export default function CampaignEditor({ campaign, onClose, onUpdate }) {
       <DialogContent flush className="max-w-2xl">
         
         {/* Header */}
-        <DialogHeader className="pl-6 pr-14 sm:pl-8 pt-6 sm:pt-7 pb-5 border-b border-white/[0.06]">
+        <DialogHeader className="pl-6 pr-14 sm:pl-8 pt-6 sm:pt-7 pb-5 border-b border-slate-200">
           <DialogTitle>Edit Campaign</DialogTitle>
           <DialogDescription className="font-mono text-xs">/c/{campaign.slug}</DialogDescription>
         </DialogHeader>
@@ -190,17 +152,16 @@ export default function CampaignEditor({ campaign, onClose, onUpdate }) {
           <div className="flex flex-col gap-6 px-6 sm:px-8 py-6">
           
             {/* Frame File Uploader */}
-            <Field label="Frame overlay (transparent PNG)">
+            <Field label="Frame overlay (PNG, JPG or WebP)">
               <FrameDropzone
                 inputId="edit-frame-file-input"
                 framePreview={framePreview}
                 frameFile={frameFile}
-                dragOver={dragOver}
-                onFile={handleFileChange}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                hint="Must be a transparent PNG."
+                onBusyChange={setFrameBusy}
+                onFile={(file, preview) => {
+                  setFrameFile(file);
+                  setFramePreview(preview);
+                }}
                 existingLabel="Using current frame overlay"
               />
             </Field>
@@ -250,7 +211,7 @@ export default function CampaignEditor({ campaign, onClose, onUpdate }) {
           </div>
 
           {/* Action Row */}
-          <DialogFooter className="sticky bottom-0 px-6 sm:px-8 py-4 border-t border-white/[0.06] bg-neutral-950/95 backdrop-blur">
+          <DialogFooter className="sticky bottom-0 px-6 sm:px-8 py-4 border-t border-slate-200 bg-white/95 backdrop-blur">
             <Button 
               type="button" 
               disabled={submitting}
@@ -261,7 +222,7 @@ export default function CampaignEditor({ campaign, onClose, onUpdate }) {
             </Button>
             <Button 
               type="submit" 
-              disabled={submitting}
+              disabled={frameBusy || submitting}
             >
               {submitting ? (
                 <>

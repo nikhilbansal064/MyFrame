@@ -18,14 +18,14 @@ export default function BrandLogo({ size = 'md', badge = null }) {
       onClick={() => router.push('/')}
       className="flex items-center gap-2.5 cursor-pointer select-none shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/50"
     >
-      <span className={`${s.box} bg-gradient-to-br from-purple-500 to-fuchsia-600 flex items-center justify-center shadow-lg shadow-purple-500/25 ring-1 ring-inset ring-white/20`}>
+      <span className={`${s.box} bg-gradient-to-br from-purple-600 to-fuchsia-600 flex items-center justify-center shadow-md shadow-purple-500/20 ring-1 ring-inset ring-white/25`}>
         <Sparkles className={`${s.icon} text-white`} />
       </span>
-      <span className={`${s.text} font-semibold tracking-tight text-white`}>
+      <span className={`${s.text} font-semibold tracking-tight text-slate-900`}>
         My Story
       </span>
       {badge && (
-        <span className="hidden sm:inline-flex text-xxs px-2 py-0.5 rounded-full border border-white/10 bg-white/[0.04] text-neutral-300 font-medium">
+        <span className="hidden sm:inline-flex text-xxs px-2 py-0.5 rounded-full border border-slate-200 bg-slate-100 text-slate-600 font-medium">
           {badge}
         </span>
       )}

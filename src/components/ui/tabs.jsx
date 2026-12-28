@@ -31,7 +31,7 @@ export const Tabs = ({ defaultValue, value, onValueChange, className = "", child
 export const TabsList = React.forwardRef(({ className = "", ...props }, ref) => (
   <div
     ref={ref}
-    className={`inline-flex items-center justify-center gap-1 rounded-xl bg-white/[0.03] p-1 border border-white/[0.08] ${className}`}
+    className={`inline-flex items-center justify-center gap-1 rounded-xl bg-slate-100 p-1 border border-slate-200/80 ${className}`}
     {...props}
   />
 ));
@@ -48,8 +48,8 @@ export const TabsTrigger = React.forwardRef(({ value, className = "", ...props }
       onClick={() => onValueChange(value)}
       className={`inline-flex items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/50 disabled:pointer-events-none disabled:opacity-50 select-none cursor-pointer ${
         isActive
-          ? "bg-white/10 text-white shadow-sm"
-          : "text-neutral-400 hover:text-neutral-200"
+          ? "bg-white text-slate-900 shadow-sm"
+          : "text-slate-500 hover:text-slate-900"
       } ${className}`}
       {...props}
     />

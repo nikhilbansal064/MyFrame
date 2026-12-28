@@ -115,7 +115,7 @@ export const DialogContent = React.forwardRef(({ className = "", flush = false, 
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm animate-fade-in"
+        className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm animate-fade-in"
         onClick={() => setOpen(false)}
       />
 
@@ -124,7 +124,7 @@ export const DialogContent = React.forwardRef(({ className = "", flush = false, 
         ref={ref}
         role="dialog"
         aria-modal="true"
-        className={`relative w-full ${className.includes("max-w-") ? "" : "max-w-lg"} max-h-[92vh] overflow-y-auto bg-neutral-950 border border-white/10 shadow-2xl shadow-black/60 rounded-t-3xl sm:rounded-2xl flex flex-col animate-scale-in ${flush ? "" : "p-6 sm:p-8 gap-6"} ${className}`}
+        className={`relative w-full ${className.includes("max-w-") ? "" : "max-w-lg"} max-h-[92vh] overflow-y-auto bg-white border border-slate-200 shadow-2xl shadow-slate-900/15 rounded-t-3xl sm:rounded-2xl flex flex-col animate-scale-in ${flush ? "" : "p-6 sm:p-8 gap-6"} ${className}`}
         {...props}
       >
         {/* Close Button */}
@@ -132,7 +132,7 @@ export const DialogContent = React.forwardRef(({ className = "", flush = false, 
           type="button"
           aria-label="Close"
           onClick={() => setOpen(false)}
-          className="absolute top-4 right-4 inline-flex items-center justify-center w-8 h-8 rounded-lg text-neutral-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer z-10"
+          className="absolute top-4 right-4 inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer z-10"
         >
           <X className="w-4 h-4" />
         </button>
@@ -163,7 +163,7 @@ DialogFooter.displayName = "DialogFooter";
 export const DialogTitle = React.forwardRef(({ className = "", ...props }, ref) => (
   <h2
     ref={ref}
-    className={`text-lg font-semibold tracking-tight text-white ${className}`}
+    className={`text-lg font-semibold tracking-tight text-slate-900 ${className}`}
     {...props}
   />
 ));
@@ -172,7 +172,7 @@ DialogTitle.displayName = "DialogTitle";
 export const DialogDescription = React.forwardRef(({ className = "", ...props }, ref) => (
   <p
     ref={ref}
-    className={`text-sm text-neutral-400 leading-relaxed ${className}`}
+    className={`text-sm text-slate-500 leading-relaxed ${className}`}
     {...props}
   />
 ));

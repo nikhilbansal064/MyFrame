@@ -1,11 +1,12 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState } from 'react';
-import { supabase } from './supabaseClient';
+import { supabase, devBypassEnabled } from './supabaseClient';
 
 const AuthContext = createContext({
   user: null,
   loading: true,
+  devBypassEnabled: false,
   signInWithGoogle: async () => {},
   signInWithDevMode: async () => {},
   signOut: async () => {},
@@ -78,7 +79,11 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!supabase) { setLoading(false); return; }
+    if (!supabase) {
+      if (sessionStorage.getItem('mystory_dev_session')) setUser(MOCK_USER);
+      setLoading(false);
+      return;
+    }
 
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
@@ -102,6 +107,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const signInWithDevMode = async () => {
+    if (!devBypassEnabled) return;
     setLoading(true);
     seedOfflineCampaigns();
 
@@ -120,19 +126,19 @@ export const AuthProvider = ({ children }) => {
     }
 
     // Fully offline mock fallback
-    setTimeout(() => {
-      setUser(MOCK_USER);
-      setLoading(false);
-    }, 400);
+    if (!supabase) sessionStorage.setItem('mystory_dev_session', '1');
+    setUser(MOCK_USER);
+    setLoading(false);
   };
 
   const signOut = async () => {
+    sessionStorage.removeItem('mystory_dev_session');
     if (supabase) await supabase.auth.signOut();
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, signInWithGoogle, signInWithDevMode, signOut }}>
+    <AuthContext.Provider value={{ user, loading, devBypassEnabled, supabase: user === MOCK_USER ? null : supabase, signInWithGoogle, signInWithDevMode, signOut }}>
       {children}
     </AuthContext.Provider>
   );

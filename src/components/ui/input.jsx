@@ -1,6 +1,6 @@
 import * as React from "react";
 
-export const inputStyles = "flex w-full rounded-xl border border-white/10 bg-white/[0.03] px-3.5 text-sm text-white placeholder:text-neutral-500 hover:border-white/15 focus-visible:outline-none focus-visible:border-purple-500/60 focus-visible:ring-4 focus-visible:ring-purple-500/15 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
+export const inputStyles = "flex w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus-visible:outline-none focus-visible:border-purple-500 focus-visible:ring-4 focus-visible:ring-purple-500/15 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
 
 export const Input = React.forwardRef(({ className = "", type = "text", ...props }, ref) => {
   return (

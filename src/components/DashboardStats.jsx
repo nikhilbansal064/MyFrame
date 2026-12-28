@@ -1,5 +1,6 @@
 'use client';
 
+import { totals } from '@/lib/campaignData';
 import { useMemo } from 'react';
 import { Line, Bar } from 'react-chartjs-2';
 import { 
@@ -33,30 +34,24 @@ ChartJS.register(
 
 function EmptyChart({ children }) {
   return (
-    <div className="w-full h-full flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.08] text-sm text-neutral-500 text-center px-6">
+    <div className="w-full h-full flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 text-sm text-slate-500 text-center px-6">
       {children}
     </div>
   );
 }
 
-export default function DashboardStats({ events, campaignsList = [] }) {
+export default function DashboardStats({ events, baseline }) {
   
   // Aggregate Views vs Downloads
   const summary = useMemo(() => {
-    let views = 0;
-    let downloads = 0;
-
-    events.forEach(e => {
-      if (e.event_type === 'view') views++;
-      if (e.event_type === 'download') downloads++;
-    });
+    const { views, downloads } = totals(events, baseline);
 
     return {
       views,
       downloads,
       conversion: views > 0 ? Math.round((downloads / views) * 100) : 0
     };
-  }, [events]);
+  }, [events, baseline]);
 
   // Aggregate Trends Line Chart Data (Last 7 days)
   const lineChartData = useMemo(() => {
@@ -198,7 +193,7 @@ export default function DashboardStats({ events, campaignsList = [] }) {
       legend: {
         align: 'end',
         labels: {
-          color: '#a3a3a3',
+          color: '#475569',
           boxWidth: 8,
           boxHeight: 8,
           usePointStyle: true,
@@ -208,34 +203,34 @@ export default function DashboardStats({ events, campaignsList = [] }) {
         }
       },
       tooltip: {
-        backgroundColor: '#0a0a0a',
-        borderColor: 'rgba(255,255,255,0.1)',
+        backgroundColor: '#0f172a',
+        borderColor: 'rgba(15, 23, 42, 0.1)',
         borderWidth: 1,
         padding: 10,
         cornerRadius: 8,
         titleColor: '#ffffff',
-        bodyColor: '#d4d4d4'
+        bodyColor: '#e2e8f0'
       }
     },
     scales: {
       x: {
         grid: { display: false },
         border: { display: false },
-        ticks: { color: '#737373', font: { size: 11 } }
+        ticks: { color: '#64748b', font: { size: 11 } }
       },
       y: {
         beginAtZero: true,
-        grid: { color: 'rgba(255, 255, 255, 0.05)' },
+        grid: { color: 'rgba(15, 23, 42, 0.06)' },
         border: { display: false },
-        ticks: { color: '#737373', font: { size: 11 }, precision: 0, padding: 8 }
+        ticks: { color: '#64748b', font: { size: 11 }, precision: 0, padding: 8 }
       }
     }
   };
 
   const summaryTiles = [
-    { label: 'Total Views', value: summary.views.toLocaleString(), icon: Eye, tone: 'text-sky-300 bg-sky-500/10' },
-    { label: 'Total Downloads', value: summary.downloads.toLocaleString(), icon: Download, tone: 'text-emerald-300 bg-emerald-500/10' },
-    { label: 'Conversion Ratio', value: `${summary.conversion}%`, icon: TrendingUp, tone: 'text-pink-300 bg-pink-500/10' },
+    { label: 'Total Views', value: summary.views.toLocaleString(), icon: Eye, tone: 'text-sky-600 bg-sky-100' },
+    { label: 'Total Downloads', value: summary.downloads.toLocaleString(), icon: Download, tone: 'text-emerald-600 bg-emerald-100' },
+    { label: 'Conversion Ratio', value: `${summary.conversion}%`, icon: TrendingUp, tone: 'text-pink-600 bg-pink-100' },
   ];
 
   return (
@@ -247,7 +242,7 @@ export default function DashboardStats({ events, campaignsList = [] }) {
           <Card key={label} className="p-5 flex items-center justify-between gap-4">
             <div className="flex flex-col gap-2">
               <span className="eyebrow">{label}</span>
-              <span className="text-3xl font-semibold tracking-tight text-white tabular-nums">{value}</span>
+              <span className="text-3xl font-semibold tracking-tight text-slate-900 tabular-nums">{value}</span>
             </div>
             <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${tone}`}>
               <Icon className="w-5 h-5" />
@@ -270,7 +265,7 @@ export default function DashboardStats({ events, campaignsList = [] }) {
               <Line data={lineChartData} options={chartOptions} />
             ) : (
               <EmptyChart>
-                <TrendingUp className="w-5 h-5 text-neutral-600" />
+                <TrendingUp className="w-5 h-5 text-slate-400" />
                 No activity recorded yet.
               </EmptyChart>
             )}
@@ -281,7 +276,7 @@ export default function DashboardStats({ events, campaignsList = [] }) {
         <Card className="p-5 sm:p-6 flex flex-col gap-5">
           <div className="flex flex-col gap-1">
             <CardTitle className="flex items-center gap-2">
-              <Monitor className="w-4 h-4 text-purple-300" />
+              <Monitor className="w-4 h-4 text-purple-600" />
               <span>Devices</span>
             </CardTitle>
             <CardDescription>Participant device types</CardDescription>
@@ -291,7 +286,7 @@ export default function DashboardStats({ events, campaignsList = [] }) {
               <Bar data={deviceChartData} options={{ ...chartOptions, plugins: { ...chartOptions.plugins, legend: { display: false } } }} />
             ) : (
               <EmptyChart>
-                <Monitor className="w-5 h-5 text-neutral-600" />
+                <Monitor className="w-5 h-5 text-slate-400" />
                 No device data yet.
               </EmptyChart>
             )}
@@ -313,17 +308,17 @@ export default function DashboardStats({ events, campaignsList = [] }) {
               <div key={loc.locale} className="flex flex-col gap-2">
                 <div className="flex justify-between items-center text-sm">
                   <div className="flex items-center gap-3">
-                    <span className="w-6 h-6 rounded-md bg-white/[0.06] flex items-center justify-center text-xs font-medium text-neutral-400 tabular-nums">
+                    <span className="w-6 h-6 rounded-md bg-slate-100 flex items-center justify-center text-xs font-medium text-slate-600 tabular-nums">
                       {idx + 1}
                     </span>
-                    <span className="font-mono text-neutral-200">{loc.locale}</span>
+                    <span className="font-mono text-slate-700">{loc.locale}</span>
                   </div>
-                  <div className="flex items-center gap-2 text-neutral-500 tabular-nums">
-                    <span className="font-semibold text-white">{loc.count}</span>
+                  <div className="flex items-center gap-2 text-slate-500 tabular-nums">
+                    <span className="font-semibold text-slate-900">{loc.count}</span>
                     <span>({loc.percent}%)</span>
                   </div>
                 </div>
-                <div className="w-full h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                   <div 
                     className="h-full bg-gradient-to-r from-purple-500 to-fuchsia-500 rounded-full" 
                     style={{ width: `${loc.percent}%` }}

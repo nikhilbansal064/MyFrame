@@ -154,8 +154,17 @@ create policy "Allow organisers to update their own profile" on public.organiser
   for update using (auth.uid() = id);
 
 -- 4.2 Frames Policies
-create policy "Allow public read of public or system frames" on public.frames
-  for select using (is_public = true or is_system = true or auth.uid() = creator_id);
+-- Creators can read their own frames and system frames (not other creators' frames);
+-- participants can read frames attached to a campaign they are viewing.
+create policy "Allow read of own, system, or campaign-linked frames" on public.frames
+  for select using (
+    is_system = true
+    or auth.uid() = creator_id
+    or exists (
+      select 1 from public.campaigns c
+      where c.frame_id = frames.id
+    )
+  );
 
 create policy "Allow organisers to insert their own frames" on public.frames
   for insert with check (auth.uid() = creator_id);
@@ -212,6 +221,37 @@ begin
   update public.frames
   set usage_count = usage_count + 1
   where id = frame_id;
+end;
+$$ language plpgsql security definer;
+
+-- Exact-slug lookup for /c/[slug] so link-holders can view private or paused campaigns
+-- without exposing private campaigns to list queries under RLS.
+create or replace function public.get_campaign_by_slug(p_slug text)
+returns table (
+  id uuid,
+  title text,
+  description text,
+  start_date timestamp with time zone,
+  end_date timestamp with time zone,
+  is_active boolean,
+  is_public boolean,
+  frame_url text
+) as $$
+begin
+  return query
+  select
+    c.id,
+    c.title,
+    c.description,
+    c.start_date,
+    c.end_date,
+    c.is_active,
+    c.is_public,
+    f.url as frame_url
+  from public.campaigns c
+  join public.frames f on f.id = c.frame_id
+  where c.slug = p_slug
+  limit 1;
 end;
 $$ language plpgsql security definer;
 
