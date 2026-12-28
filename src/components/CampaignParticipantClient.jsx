@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { recordEvent } from '@/lib/campaignData';
 import LiveCanvasEditor from './LiveCanvasEditor';
 import { logger } from '@/lib/logger';
 import { Heart, Share2, Info, AlertTriangle, ArrowRight } from 'lucide-react';
@@ -9,105 +10,53 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Card, CardTitle, CardDescription } from '@/components/ui/card';
 
-export default function CampaignParticipantClient({ campaign: initialCampaign }) {
+export default function CampaignParticipantClient({ campaign: initialCampaign, slug }) {
   const router = useRouter();
-  const [campaign, setCampaign] = useState(initialCampaign);
+  const [campaign, setCampaign] = useState(initialCampaign ?? undefined);
   const [downloadCount, setDownloadCount] = useState(0);
-  const [isExpired, setIsExpired] = useState(false);
-  const [isScheduled, setIsScheduled] = useState(false);
+  const viewed = useRef(null);
+  const local = !initialCampaign;
 
-  // Search local storage fallback if the SSR campaign was not found in the DB (offline sandbox mode)
   useEffect(() => {
-    if (!campaign) {
-      try {
-        const pathParts = window.location.pathname.split('/');
-        const slug = pathParts[pathParts.length - 1];
-        if (slug) {
-          logger.info('CampaignClient', 'Searching local storage fallback for slug:', slug);
-          const localCampaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
-          const found = localCampaigns.find(c => c.slug === slug);
-          if (found) {
-            setCampaign(found);
-            logger.info('CampaignClient', 'Loaded campaign from local storage fallback sandbox!', found);
-          }
-        }
-      } catch (err) {
-        logger.error('CampaignClient', 'Error checking local storage slug fallback', err);
-      }
+    if (!local) return;
+    try {
+      const campaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
+      setCampaign(campaigns.find(item => item.slug === slug) ?? null);
+    } catch (error) {
+      logger.error('CampaignClient', 'Could not load local campaign', error);
+      setCampaign(null);
     }
-  }, [initialCampaign]);
+  }, [local, slug]);
 
-  // Verify scheduler constraints
+  const now = new Date();
+  const isScheduled = campaign && now < new Date(campaign.start_date);
+  const isExpired = campaign && now > new Date(campaign.end_date);
+  const active = campaign?.is_active && !isScheduled && !isExpired;
+
   useEffect(() => {
-    if (!campaign) return;
-    
-    const now = new Date();
-    const start = new Date(campaign.start_date);
-    const end = new Date(campaign.end_date);
-    
-    if (now < start) {
-      setIsScheduled(true);
-      logger.info('CampaignClient', 'Campaign is scheduled but not yet live.');
-    }
-    if (now > end) {
-      setIsExpired(true);
-      logger.info('CampaignClient', 'Campaign has expired.');
-    }
-  }, [campaign]);
+    if (!active || viewed.current === campaign.id) return;
+    viewed.current = campaign.id;
+    recordEvent(campaign.id, 'view', local).catch(error =>
+      logger.error('CampaignClient', 'View logging failed', error));
+  }, [campaign, active, local]);
 
-  // Log "view" event telemetry anonymously on-load
-  useEffect(() => {
-    if (!campaign || isScheduled) return;
-
-    logger.info('CampaignClient', 'Logging page view telemetry...');
-    fetch('/api/log-event', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        campaignId: campaign.id,
-        eventType: 'view'
-      })
-    })
-    .then(res => res.json())
-    .then(data => {
-      logger.debug('CampaignClient', 'Page view logged successfully', data);
-    })
-    .catch(err => {
-      logger.error('CampaignClient', 'Failed logging page view telemetry', err);
-    });
-  }, [campaign, isScheduled]);
-
-  // Log "download" event telemetry on successful composite download
   const handleDownloadSuccess = () => {
-    logger.info('CampaignClient', 'Logging photo download telemetry...');
     setDownloadCount(prev => prev + 1);
-
-    fetch('/api/log-event', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        campaignId: campaign.id,
-        eventType: 'download'
-      })
-    })
-    .then(res => res.json())
-    .then(data => {
-      logger.debug('CampaignClient', 'Download event logged successfully', data);
-    })
-    .catch(err => {
-      logger.error('CampaignClient', 'Failed logging download telemetry', err);
-    });
+    recordEvent(campaign.id, 'download', local).catch(error =>
+      logger.error('CampaignClient', 'Download logging failed', error));
   };
+
+  if (campaign === undefined) return <p role="status" className="p-6 text-center">Loading campaign…</p>;
 
   if (!campaign) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground text-center px-6 gap-6">
-        <div className="w-14 h-14 rounded-2xl bg-white/[0.06] ring-1 ring-inset ring-white/10 flex items-center justify-center text-neutral-300">
+        <div className="w-14 h-14 rounded-2xl bg-slate-100 ring-1 ring-inset ring-slate-200 flex items-center justify-center text-slate-600">
           <Info className="w-6 h-6" />
         </div>
         <div className="flex flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight text-white">Campaign Not Found</h1>
-          <p className="text-sm text-neutral-400 max-w-xs leading-relaxed">This campaign link is invalid or has been archived by the organiser.</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Campaign Not Found</h1>
+          <p className="text-sm text-slate-500 max-w-xs leading-relaxed">This campaign link is invalid or has been archived by the organiser.</p>
         </div>
         <Button onClick={() => router.push('/')}>
           Create Your Own Campaign
@@ -132,7 +81,7 @@ export default function CampaignParticipantClient({ campaign: initialCampaign })
       <header className="sticky top-0 z-40 w-full app-header">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <BrandLogo />
-          <span className="text-sm text-neutral-400 font-medium truncate max-w-[50%]" title={campaign.title}>
+          <span className="text-sm text-slate-500 font-medium truncate max-w-[50%]" title={campaign.title}>
             {campaign.title}
           </span>
         </div>
@@ -146,8 +95,8 @@ export default function CampaignParticipantClient({ campaign: initialCampaign })
         <div className="lg:col-span-6 flex flex-col items-center w-full">
           {isInactive ? (
             /* Inactive Campaign Lockscreen Overlay */
-            <Card className="w-full aspect-square max-w-[500px] border-dashed border-white/10 p-8 flex flex-col items-center justify-center text-center gap-5">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 ring-1 ring-inset ring-amber-500/25 flex items-center justify-center text-amber-300">
+            <Card className="w-full aspect-square max-w-[500px] border-dashed border-slate-300 p-8 flex flex-col items-center justify-center text-center gap-5">
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 ring-1 ring-inset ring-amber-200 flex items-center justify-center text-amber-600">
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div className="flex flex-col gap-2">
@@ -175,15 +124,15 @@ export default function CampaignParticipantClient({ campaign: initialCampaign })
         {/* Right Column: Campaign details & share loop */}
         <div className="lg:col-span-6 flex flex-col items-start gap-8 lg:pt-4">
           <div className="flex flex-col items-start gap-5">
-            <div className="inline-flex items-center gap-2 h-7 px-3 rounded-full text-xs font-medium border border-purple-500/25 bg-purple-500/10 text-purple-200">
-              <Heart className="w-3.5 h-3.5 fill-purple-400/30 text-purple-300" />
+            <div className="inline-flex items-center gap-2 h-7 px-3 rounded-full text-xs font-medium border border-purple-200 bg-purple-50 text-purple-700">
+              <Heart className="w-3.5 h-3.5 fill-purple-500/20 text-purple-600" />
               <span>Join Branded Photo Campaign</span>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-semibold text-white tracking-tight leading-[1.1] text-balance">
+            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-semibold text-slate-900 tracking-tight leading-[1.1] text-balance">
               {campaign.title}
             </h1>
-            <p className="text-neutral-400 text-base leading-relaxed max-w-xl">
+            <p className="text-slate-600 text-base leading-relaxed max-w-xl">
               {campaign.description || 'Add your profile photo to our official branded overlay frame. Support us by downloading and sharing your branded photo on social media!'}
             </p>
           </div>
@@ -192,12 +141,12 @@ export default function CampaignParticipantClient({ campaign: initialCampaign })
           <ol className="w-full grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3 gap-3">
             {steps.map((step, idx) => (
               <li key={step.title} className="glass-panel rounded-xl p-4 flex gap-3 items-start">
-                <span className="w-7 h-7 rounded-lg bg-purple-500/10 text-purple-300 text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
+                <span className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
                   {idx + 1}
                 </span>
                 <div className="flex flex-col gap-1">
-                  <h4 className="text-sm font-medium text-white">{step.title}</h4>
-                  <p className="text-xs text-neutral-500 leading-relaxed">{step.body}</p>
+                  <h4 className="text-sm font-medium text-slate-900">{step.title}</h4>
+                  <p className="text-xs text-slate-500 leading-relaxed">{step.body}</p>
                 </div>
               </li>
             ))}
@@ -205,26 +154,26 @@ export default function CampaignParticipantClient({ campaign: initialCampaign })
 
           {/* Social share suggestion row */}
           {downloadCount > 0 && (
-            <div className="w-full p-4 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] animate-slide-up flex items-start gap-3">
-              <Share2 className="w-5 h-5 shrink-0 text-emerald-400" />
+            <div className="w-full p-4 rounded-xl border border-emerald-200 bg-emerald-50 animate-slide-up flex items-start gap-3">
+              <Share2 className="w-5 h-5 shrink-0 text-emerald-600" />
               <div className="flex flex-col gap-1">
-                <h4 className="text-sm font-medium text-white">Downloaded successfully!</h4>
-                <p className="text-sm text-neutral-400 leading-relaxed">
-                  Share it on <span className="text-neutral-200 font-medium">Instagram, WhatsApp, X or Facebook</span> with the campaign hashtag to spread the word.
+                <h4 className="text-sm font-medium text-slate-900">Your photo is ready!</h4>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Share it on <span className="text-slate-900 font-medium">Instagram, WhatsApp, X or Facebook</span> with the campaign hashtag to spread the word.
                 </p>
               </div>
             </div>
           )}
 
           {/* Footer redirection */}
-          <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-white/[0.06] pt-6 text-sm text-neutral-500">
+          <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-200 pt-6 text-sm text-slate-500">
             <span>Powered by My Story</span>
             <button 
               onClick={() => router.push('/')}
-              className="text-neutral-300 hover:text-white flex items-center gap-1.5 font-medium cursor-pointer transition-colors"
+              className="text-slate-700 hover:text-slate-900 flex items-center gap-1.5 font-medium cursor-pointer transition-colors"
             >
               Launch your own frame campaign
-              <ArrowRight className="w-3.5 h-3.5 text-purple-300" />
+              <ArrowRight className="w-3.5 h-3.5 text-purple-600" />
             </button>
           </div>
         </div>

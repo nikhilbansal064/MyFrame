@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/AuthContext';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabaseClient';
+import { eventKey, fetchEvents, localEvents, totals, withFrame } from '@/lib/campaignData';
 import { logger } from '@/lib/logger';
 import DashboardHeader from '@/components/DashboardHeader';
 import CampaignCreator from '@/components/CampaignCreator';
@@ -32,7 +32,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { PageContainer } from '@/components/ui/PageContainer';
 
 export default function Dashboard() {
-  const { user, loading: authLoading, signInWithGoogle, signInWithDevMode } = useAuth();
+  const { user, supabase, loading: authLoading, devBypassEnabled, signInWithGoogle, signInWithDevMode } = useAuth();
   const router = useRouter();
   
   const [campaigns, setCampaigns] = useState([]);
@@ -54,138 +54,67 @@ export default function Dashboard() {
     }
   }, [user, authLoading]);
 
-  // Fetch organiser campaigns and aggregated stats
   const fetchCampaigns = async () => {
     if (!user) return;
     setLoadingCampaigns(true);
-    logger.info('Dashboard', 'Fetching campaigns for user', user.id);
-    
     try {
-      // 1. Fetch campaigns
-      const { data: campaignList, error } = await supabase
-        .from('campaigns')
-        .select('*')
-        .eq('creator_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      // 2. Fetch participation statistics
-      const campaignIds = campaignList.map(c => c.id);
-      
-      let views = 0;
-      let downloads = 0;
-
-      if (campaignIds.length > 0) {
-        const { data: events, error: eventsError } = await supabase
-          .from('participants')
-          .select('event_type')
-          .in('campaign_id', campaignIds);
-
-        if (eventsError) throw eventsError;
-
-        events.forEach(event => {
-          if (event.event_type === 'view') views++;
-          if (event.event_type === 'download') downloads++;
-        });
+      let list;
+      if (!supabase) {
+        const stored = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
+        list = stored.filter(c => c.creator_id === user.id)
+          .map(c => ({ ...c, stats: totals(localEvents(c.id), c.stats) }));
+      } else {
+        const { data, error } = await supabase.from('campaigns').select('*,frames(url)')
+          .eq('creator_id', user.id).order('created_at', { ascending: false });
+        if (error) throw error;
+        const events = await fetchEvents(data.map(c => c.id));
+        const grouped = new Map(data.map(c => [c.id, []]));
+        for (const event of events) grouped.get(event.campaign_id)?.push(event);
+        list = data.map(c => ({ ...withFrame(c), stats: totals(grouped.get(c.id)) }));
       }
-
-      // Calculate active ones based on date
       const now = new Date();
-      const activeList = campaignList.filter(c => {
-        const start = new Date(c.start_date);
-        const end = new Date(c.end_date);
-        return c.is_active && now >= start && now <= end;
-      });
-
-      setCampaigns(campaignList);
+      const views = list.reduce((sum, c) => sum + c.stats.views, 0);
+      const downloads = list.reduce((sum, c) => sum + c.stats.downloads, 0);
+      setCampaigns(list);
       setStats({
-        activeCount: activeList.length,
+        activeCount: list.filter(c => c.is_active && now >= new Date(c.start_date) && now <= new Date(c.end_date)).length,
         totalViews: views,
         totalDownloads: downloads,
-        overallConversion: views > 0 ? Math.round((downloads / views) * 100) : 0
+        overallConversion: views ? Math.round(downloads / views * 100) : 0,
       });
-      
-      logger.debug('Dashboard', 'Campaigns and stats populated', {
-        campaignsCount: campaignList.length,
-        views,
-        downloads
-      });
-    } catch (err) {
-      logger.warn('Dashboard', 'Supabase network offline, loading campaigns from local storage sandbox fallback', err.message);
-      
-      try {
-        const localCampaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
-        // Filter by user/creator ID
-        const filtered = localCampaigns.filter(c => c.creator_id === user.id);
-        
-        let views = 0;
-        let downloads = 0;
-        
-        filtered.forEach(c => {
-          views += (c.stats?.views || 0);
-          downloads += (c.stats?.downloads || 0);
-        });
-
-        // Calculate active ones based on date
-        const now = new Date();
-        const activeList = filtered.filter(c => {
-          const start = new Date(c.start_date);
-          const end = new Date(c.end_date);
-          return c.is_active && now >= start && now <= end;
-        });
-
-        setCampaigns(filtered);
-        setStats({
-          activeCount: activeList.length,
-          totalViews: views,
-          totalDownloads: downloads,
-          overallConversion: views > 0 ? Math.round((downloads / views) * 100) : 0
-        });
-        
-        logger.debug('Dashboard', 'Local campaigns and stats populated successfully', filtered.length);
-      } catch (localErr) {
-        logger.error('Dashboard', 'Local storage campaigns load failed', localErr);
-      }
+    } catch (error) {
+      logger.error('Dashboard', 'Could not load campaign metrics', error);
     } finally {
       setLoadingCampaigns(false);
     }
   };
 
   useEffect(() => {
-    if (user) {
-      fetchCampaigns();
-    }
+    if (!user) return;
+    fetchCampaigns();
+    const refresh = event => {
+      if (event.key?.startsWith('mystory_campaign_events_') || event.key === 'mystory_campaigns') fetchCampaigns();
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
   }, [user]);
 
   // Toggle active/inactive campaign
   const handleToggleActive = async (campaign) => {
     try {
-      logger.info('Dashboard', 'Toggling active state', campaign.id, !campaign.is_active);
-      const { error } = await supabase
-        .from('campaigns')
-        .update({ is_active: !campaign.is_active })
-        .eq('id', campaign.id);
-
-      if (error) throw error;
-      fetchCampaigns();
-    } catch (err) {
-      logger.warn('Dashboard', 'Supabase toggle failed, falling back to local storage toggle', err.message);
-      
-      try {
-        const localCampaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
-        const updated = localCampaigns.map(c => {
-          if (c.id === campaign.id) {
-            return { ...c, is_active: !c.is_active };
-          }
-          return c;
-        });
+      if (supabase) {
+        const { error } = await supabase.from('campaigns')
+          .update({ is_active: !campaign.is_active }).eq('id', campaign.id);
+        if (error) throw error;
+      } else {
+        const stored = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
+        const updated = stored.map(c => c.id === campaign.id ? { ...c, is_active: !c.is_active } : c);
         localStorage.setItem('mystory_campaigns', JSON.stringify(updated));
-        fetchCampaigns();
-      } catch (localErr) {
-        logger.error('Dashboard', 'Local storage toggle failed', localErr);
-        alert('Failed to update campaign state.');
       }
+      fetchCampaigns();
+    } catch (error) {
+      logger.error('Dashboard', 'Campaign toggle failed', error);
+      alert('Failed to update campaign state.');
     }
   };
 
@@ -231,39 +160,18 @@ export default function Dashboard() {
 
     // 6. Execute actual deletion in the background
     try {
-      logger.info('Dashboard', 'Deleting campaign (optimistically backgrounded)', campaignId);
-      
-      const { error } = await supabase
-        .from('campaigns')
-        .delete()
-        .eq('id', campaignId);
-
-      if (error) throw error;
-      
-      logger.info('Dashboard', 'Campaign deleted successfully from Supabase', campaignId);
-    } catch (err) {
-      logger.warn('Dashboard', 'Supabase delete failed, falling back to local storage delete', err.message);
-      
-      try {
-        const localCampaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
-        const isLocalCampaign = localCampaigns.some(c => c.id === campaignId);
-        
-        if (isLocalCampaign) {
-          const filtered = localCampaigns.filter(c => c.id !== campaignId);
-          localStorage.setItem('mystory_campaigns', JSON.stringify(filtered));
-          logger.info('Dashboard', 'Campaign deleted from local storage fallback');
-        } else {
-          // If it was supposed to delete online but failed, rollback standard state
-          throw err;
-        }
-      } catch (localErr) {
-        logger.error('Dashboard', 'Deletion rollback triggered', localErr);
-        
-        // Rollback to previous state
-        setCampaigns(previousCampaigns);
-        setStats(previousStats);
-        alert(`Failed to delete campaign: ${localErr.message || 'Unknown error'}`);
+      if (supabase) {
+        const { error } = await supabase.from('campaigns').delete().eq('id', campaignId);
+        if (error) throw error;
+      } else {
+        const stored = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
+        localStorage.setItem('mystory_campaigns', JSON.stringify(stored.filter(c => c.id !== campaignId)));
+        localStorage.removeItem(eventKey(campaignId));
       }
+    } catch (error) {
+      setCampaigns(previousCampaigns);
+      setStats(previousStats);
+      alert(`Failed to delete campaign: ${error.message}`);
     }
   };
 
@@ -285,22 +193,22 @@ export default function Dashboard() {
     const end = new Date(campaign.end_date);
 
     if (!campaign.is_active) {
-      return { label: 'Paused', style: 'text-neutral-300 ring-neutral-500/30', dot: 'bg-neutral-400' };
+      return { label: 'Paused', style: 'text-slate-600 ring-slate-300', dot: 'bg-slate-400' };
     }
     if (now < start) {
-      return { label: 'Scheduled', style: 'text-amber-300 ring-amber-500/30', dot: 'bg-amber-400' };
+      return { label: 'Scheduled', style: 'text-amber-700 ring-amber-300', dot: 'bg-amber-500' };
     }
     if (now > end) {
-      return { label: 'Expired', style: 'text-rose-300 ring-rose-500/30', dot: 'bg-rose-400' };
+      return { label: 'Expired', style: 'text-rose-700 ring-rose-300', dot: 'bg-rose-500' };
     }
-    return { label: 'Active', style: 'text-emerald-300 ring-emerald-500/30', dot: 'bg-emerald-400' };
+    return { label: 'Active', style: 'text-emerald-700 ring-emerald-300', dot: 'bg-emerald-500' };
   };
 
   if (authLoading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground gap-4">
-        <div className="w-10 h-10 rounded-full border-[3px] border-purple-500/25 border-t-purple-400 animate-spin"></div>
-        <p className="text-sm text-neutral-400">Loading your session…</p>
+        <div className="w-10 h-10 rounded-full border-[3px] border-purple-500/25 border-t-purple-600 animate-spin"></div>
+        <p className="text-sm text-slate-500">Loading your session…</p>
       </div>
     );
   }
@@ -313,30 +221,34 @@ export default function Dashboard() {
 
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center justify-center">
           <Card className="max-w-md w-full p-6 sm:p-8 rounded-2xl flex flex-col items-center text-center gap-6 animate-slide-up">
-            <div className="w-12 h-12 rounded-2xl bg-purple-500/10 ring-1 ring-inset ring-purple-500/25 flex items-center justify-center text-purple-300">
+            <div className="w-12 h-12 rounded-2xl bg-purple-100 ring-1 ring-inset ring-purple-200 flex items-center justify-center text-purple-600">
               <Lock className="w-5 h-5" />
             </div>
             <div className="flex flex-col gap-2">
-              <h1 className="text-2xl font-semibold text-white tracking-tight">Access Locked</h1>
+              <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Access Locked</h1>
               <CardDescription className="max-w-xs mx-auto">
                 The organiser dashboard is protected. Sign in to manage campaigns and view metrics.
               </CardDescription>
             </div>
             
             {/* Info Box explaining offline behavior */}
-            <div className="w-full p-4 rounded-xl border border-purple-500/20 bg-purple-500/[0.06] flex gap-3 items-start text-left">
-              <Terminal className="w-4 h-4 shrink-0 mt-0.5 text-purple-300" />
-              <div className="flex flex-col gap-1 leading-relaxed">
-                <span className="text-sm font-medium text-white">Local testing</span>
-                <span className="text-xs text-neutral-400">Google Sign-In needs a local Supabase stack running in Docker. For offline testing, use the bypass option below.</span>
+            {devBypassEnabled && (
+              <div className="w-full p-4 rounded-xl border border-purple-200 bg-purple-50 flex gap-3 items-start text-left">
+                <Terminal className="w-4 h-4 shrink-0 mt-0.5 text-purple-600" />
+                <div className="flex flex-col gap-1 leading-relaxed">
+                  <span className="text-sm font-medium text-slate-900">Local testing</span>
+                  <span className="text-xs text-slate-600">Google Sign-In needs a local Supabase stack running in Docker. For offline testing, use the bypass option below.</span>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex flex-col gap-3 w-full">
-              <Button onClick={signInWithDevMode} variant="accent" size="lg" className="w-full">
-                <Terminal className="w-4 h-4" />
-                <span>Developer Bypass (Offline Sandbox)</span>
-              </Button>
+              {devBypassEnabled && (
+                <Button onClick={signInWithDevMode} variant="accent" size="lg" className="w-full">
+                  <Terminal className="w-4 h-4" />
+                  <span>Developer Bypass (Offline Sandbox)</span>
+                </Button>
+              )}
 
               <Button onClick={signInWithGoogle} variant="light" size="lg" className="w-full">
                 <GoogleIcon />
@@ -344,7 +256,7 @@ export default function Dashboard() {
               </Button>
             </div>
             
-            <p className="text-xs text-neutral-500 leading-relaxed max-w-xs">
+            <p className="text-xs text-slate-500 leading-relaxed max-w-xs">
               Organiser accounts are isolated securely. Google sign-in registers your profile in Supabase automatically.
             </p>
           </Card>
@@ -354,10 +266,10 @@ export default function Dashboard() {
   }
 
   const overview = [
-    { label: 'Active Campaigns', value: stats.activeCount, suffix: `/ ${campaigns.length} total`, icon: Sparkles, tone: 'text-purple-300 bg-purple-500/10' },
-    { label: 'Total Views', value: stats.totalViews.toLocaleString(), icon: Eye, tone: 'text-sky-300 bg-sky-500/10' },
-    { label: 'Total Downloads', value: stats.totalDownloads.toLocaleString(), icon: Download, tone: 'text-emerald-300 bg-emerald-500/10' },
-    { label: 'Conversion Rate', value: `${stats.overallConversion}%`, icon: TrendingUp, tone: 'text-pink-300 bg-pink-500/10' },
+    { label: 'Active Campaigns', value: stats.activeCount, suffix: `/ ${campaigns.length} total`, icon: Sparkles, tone: 'text-purple-600 bg-purple-100' },
+    { label: 'Total Views', value: stats.totalViews.toLocaleString(), icon: Eye, tone: 'text-sky-600 bg-sky-100' },
+    { label: 'Total Downloads', value: stats.totalDownloads.toLocaleString(), icon: Download, tone: 'text-emerald-600 bg-emerald-100' },
+    { label: 'Conversion Rate', value: `${stats.overallConversion}%`, icon: TrendingUp, tone: 'text-pink-600 bg-pink-100' },
   ];
 
   return (
@@ -370,8 +282,8 @@ export default function Dashboard() {
         {/* Page heading */}
         <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-5">
           <div className="flex flex-col gap-2">
-            <h1 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">Organiser Dashboard</h1>
-            <p className="text-neutral-400 text-sm">Manage frames, schedule campaigns and track participant analytics.</p>
+            <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">Organiser Dashboard</h1>
+            <p className="text-slate-500 text-sm">Manage frames, schedule campaigns and track participant analytics.</p>
           </div>
           <Button onClick={() => setIsCreatorOpen(true)} className="w-full sm:w-auto">
             <Plus className="w-4 h-4" />
@@ -391,8 +303,8 @@ export default function Dashboard() {
                   </span>
                 </div>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-2xl sm:text-3xl font-semibold tracking-tight text-white tabular-nums">{value}</span>
-                  {suffix && <span className="text-xs text-neutral-500">{suffix}</span>}
+                  <span className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 tabular-nums">{value}</span>
+                  {suffix && <span className="text-xs text-slate-500">{suffix}</span>}
                 </div>
               </Card>
             ))}
@@ -401,22 +313,22 @@ export default function Dashboard() {
 
         {/* Campaigns Listing Grid */}
         <section className="flex flex-col gap-5">
-          <h2 className="text-base font-semibold text-white flex items-center gap-2">
+          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
             <span>Your Campaigns</span>
-            <span className="inline-flex items-center justify-center min-w-6 h-6 px-1.5 rounded-md bg-white/[0.06] text-xs font-medium text-neutral-400 tabular-nums">
+            <span className="inline-flex items-center justify-center min-w-6 h-6 px-1.5 rounded-md bg-slate-200/70 text-xs font-medium text-slate-600 tabular-nums">
               {campaigns.length}
             </span>
           </h2>
 
           {loadingCampaigns ? (
             <div className="w-full py-20 flex flex-col items-center justify-center gap-4">
-              <div className="w-8 h-8 rounded-full border-[3px] border-purple-500/20 border-t-purple-400 animate-spin"></div>
-              <p className="text-sm text-neutral-500">Loading campaigns…</p>
+              <div className="w-8 h-8 rounded-full border-[3px] border-purple-500/20 border-t-purple-600 animate-spin"></div>
+              <p className="text-sm text-slate-500">Loading campaigns…</p>
             </div>
           ) : campaigns.length === 0 ? (
             /* Empty State */
-            <Card className="w-full py-16 sm:py-20 px-6 sm:px-8 flex flex-col items-center justify-center text-center gap-6 border-dashed border-white/10">
-              <div className="w-14 h-14 rounded-2xl bg-purple-500/10 ring-1 ring-inset ring-purple-500/20 flex items-center justify-center text-purple-300">
+            <Card className="w-full py-16 sm:py-20 px-6 sm:px-8 flex flex-col items-center justify-center text-center gap-6 border-dashed border-slate-300">
+              <div className="w-14 h-14 rounded-2xl bg-purple-100 ring-1 ring-inset ring-purple-200 flex items-center justify-center text-purple-600">
                 <Sparkles className="w-6 h-6" />
               </div>
               <div className="flex flex-col gap-2 max-w-sm">
@@ -440,7 +352,7 @@ export default function Dashboard() {
                   <Card key={campaign.id} className="card-hover overflow-hidden flex flex-col">
 
                     {/* Frame Visual Preview thumbnail */}
-                    <div className="relative w-full aspect-[16/10] bg-neutral-950 border-b border-white/[0.06] flex items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.04)_1px,transparent_1px)] [background-size:16px_16px]">
+                    <div className="relative w-full aspect-[16/10] bg-slate-100 border-b border-slate-200/80 flex items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_center,rgba(15,23,42,0.06)_1px,transparent_1px)] [background-size:16px_16px]">
                       <img 
                         src={campaign.frame_url} 
                         alt="PNG Overlay Frame Preview" 
@@ -450,12 +362,12 @@ export default function Dashboard() {
 
                       {/* Status Badges */}
                       <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                        <span className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xxs font-medium ring-1 ring-inset bg-black/70 backdrop-blur ${status.style}`}>
+                        <span className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xxs font-medium ring-1 ring-inset bg-white/90 backdrop-blur shadow-xs ${status.style}`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`}></span>
                           {status.label}
                         </span>
                         <span
-                          className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-xxs font-medium ring-1 ring-inset ring-white/10 bg-black/70 backdrop-blur text-neutral-300"
+                          className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-xxs font-medium ring-1 ring-inset ring-slate-200 bg-white/90 backdrop-blur shadow-xs text-slate-600"
                           title={campaign.is_public ? 'Public Profile Visibility Enabled' : 'Private'}
                         >
                           {campaign.is_public ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
@@ -467,27 +379,27 @@ export default function Dashboard() {
                     <div className="p-5 flex flex-col gap-4 flex-1">
                       {/* Title and slug */}
                       <div className="min-w-0">
-                        <h3 className="font-semibold text-white text-base truncate" title={campaign.title}>
+                        <h3 className="font-semibold text-slate-900 text-base truncate" title={campaign.title}>
                           {campaign.title}
                         </h3>
-                        <p className="text-neutral-500 text-xs font-mono mt-1 truncate select-all">
+                        <p className="text-slate-500 text-xs font-mono mt-1 truncate select-all">
                           /c/{campaign.slug}
                         </p>
                       </div>
 
                       {/* Stats row */}
-                      <dl className="grid grid-cols-3 rounded-xl bg-white/[0.03] ring-1 ring-inset ring-white/[0.06] divide-x divide-white/[0.06]">
+                      <dl className="grid grid-cols-3 rounded-xl bg-slate-50 ring-1 ring-inset ring-slate-200/80 divide-x divide-slate-200/80">
                         <div className="px-3 py-2.5">
-                          <dt className="eyebrow text-neutral-500">Views</dt>
-                          <dd className="mt-0.5 text-sm font-semibold text-white tabular-nums">{(campaign.stats?.views || 0).toLocaleString()}</dd>
+                          <dt className="eyebrow text-slate-500">Views</dt>
+                          <dd className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">{(campaign.stats?.views || 0).toLocaleString()}</dd>
                         </div>
                         <div className="px-3 py-2.5">
-                          <dt className="eyebrow text-neutral-500">Downloads</dt>
-                          <dd className="mt-0.5 text-sm font-semibold text-white tabular-nums">{(campaign.stats?.downloads || 0).toLocaleString()}</dd>
+                          <dt className="eyebrow text-slate-500">Downloads</dt>
+                          <dd className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">{(campaign.stats?.downloads || 0).toLocaleString()}</dd>
                         </div>
                         <div className="px-3 py-2.5">
-                          <dt className="eyebrow text-neutral-500">Ends</dt>
-                          <dd className="mt-0.5 text-sm font-medium text-neutral-300 truncate" title={new Date(campaign.end_date).toLocaleDateString()}>
+                          <dt className="eyebrow text-slate-500">Ends</dt>
+                          <dd className="mt-0.5 text-sm font-medium text-slate-700 truncate" title={new Date(campaign.end_date).toLocaleDateString()}>
                             {new Date(campaign.end_date).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})}
                           </dd>
                         </div>
@@ -503,7 +415,7 @@ export default function Dashboard() {
                             variant="ghost"
                             size="icon-sm"
                           >
-                            {isCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                            {isCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
                           </Button>
                           
                           <a 
@@ -512,7 +424,7 @@ export default function Dashboard() {
                             rel="noopener noreferrer"
                             title="View Live Campaign Page"
                             aria-label="View live campaign page"
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-neutral-400 hover:text-white hover:bg-white/[0.06] transition-all"
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-all"
                           >
                             <ExternalLink className="w-4 h-4" />
                           </a>
@@ -525,7 +437,7 @@ export default function Dashboard() {
                             size="icon-sm"
                           >
                             {campaign.is_active ? (
-                              <ToggleRight className="w-4 h-4 text-emerald-400" />
+                              <ToggleRight className="w-4 h-4 text-emerald-600" />
                             ) : (
                               <ToggleLeft className="w-4 h-4" />
                             )}
@@ -590,7 +502,7 @@ export default function Dashboard() {
           onUpdate={(updatedCampaign) => {
             // Update the campaign list in place instantly
             const updatedCampaignsList = campaigns.map(c => 
-              c.id === updatedCampaign.id ? { ...c, ...updatedCampaign } : c
+              c.id === updatedCampaign.id ? { ...c, ...updatedCampaign, stats: c.stats } : c
             );
             setCampaigns(updatedCampaignsList);
             

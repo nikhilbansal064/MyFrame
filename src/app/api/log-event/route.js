@@ -1,17 +1,31 @@
-import { createClient } from '@supabase/supabase-js';
+import { supabase as supabaseServer } from '@/lib/supabaseClient';
 import { logger } from '@/lib/logger';
 
-// Resilient direct Supabase client for Serverless API route using service role or standard anon credentials
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-// In server routes, we prefer to use the standard anonymous key or service role. Since RLS allows public insertion to 'participants' table, standard anon is perfect!
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT = 60;
+const ipHits = new Map();
 
-const supabaseServer = (supabaseUrl && supabaseAnonKey)
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
+function isRateLimited(ip) {
+  const now = Date.now();
+  const hits = (ipHits.get(ip) || []).filter(ts => now - ts < RATE_WINDOW_MS);
+  hits.push(now);
+  ipHits.set(ip, hits);
+  if (ipHits.size > 1000) {
+    for (const [key, timestamps] of ipHits) {
+      if (timestamps.every(ts => now - ts >= RATE_WINDOW_MS)) ipHits.delete(key);
+    }
+  }
+  return hits.length > RATE_LIMIT;
+}
 
 export async function POST(request) {
   logger.info('API_LogEvent', 'Received log request');
+
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
+  if (isRateLimited(ip)) {
+    return Response.json({ error: 'Too many requests' }, { status: 429 });
+  }
 
   if (!supabaseServer) {
     const errMsg = 'Supabase environment config is missing on the server.';
@@ -26,8 +40,8 @@ export async function POST(request) {
     const body = await request.json();
     const { campaignId, eventType } = body;
 
-    if (!campaignId || !eventType) {
-      return new Response(JSON.stringify({ error: 'Missing campaignId or eventType parameters' }), {
+    if (!UUID_RE.test(String(campaignId || '')) || !['view', 'download'].includes(eventType)) {
+      return new Response(JSON.stringify({ error: 'Invalid campaignId or eventType parameters' }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' }
       });
@@ -38,10 +52,8 @@ export async function POST(request) {
     const acceptLanguage = request.headers.get('accept-language') || '';
     
     // Parse primary locale (e.g. "en-US,en;q=0.9" -> "en-US")
-    const locale = acceptLanguage ? acceptLanguage.split(',')[0] : 'en-US';
-    
-    // Fallback region extraction based on locale / browser configs
-    const region = locale.split('-')[1] || 'IN'; // Defaults to India region context if empty
+    const locale = acceptLanguage ? acceptLanguage.split(',')[0].trim() : null;
+    const region = locale?.includes('-') ? locale.split('-')[1] : null;
 
     logger.debug('API_LogEvent', 'Logging participant telemetry:', {
       campaignId,
@@ -51,24 +63,25 @@ export async function POST(request) {
       userAgent: userAgent.substring(0, 50) + '...'
     });
 
-    // Write record anonymously to database
-    const { data, error } = await supabaseServer
-      .from('participants')
-      .insert({
-        campaign_id: campaignId,
-        event_type: eventType,
-        user_agent: userAgent,
-        locale,
-        region,
-        metadata: {}
-      })
-      .select();
+    // Resolve the frame from the campaign rather than trusting a client-supplied ID.
+    const { data: campaign, error: lookupError } = await supabaseServer.from('campaigns')
+      .select('frame_id').eq('id', campaignId).eq('is_active', true)
+      .lte('start_date', new Date().toISOString()).gte('end_date', new Date().toISOString())
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    if (!campaign) return Response.json({ error: 'Campaign unavailable' }, { status: 404 });
+
+    // Anonymous callers can insert but cannot select participant records under RLS.
+    const { error } = await supabaseServer.from('participants').insert({
+      campaign_id: campaignId, frame_id: campaign.frame_id,
+      event_type: eventType, user_agent: userAgent, locale, region,
+    });
 
     if (error) throw error;
 
     logger.info('API_LogEvent', 'Event successfully logged to database', eventType);
 
-    return new Response(JSON.stringify({ success: true, loggedEvent: data[0] }), {
+    return new Response(JSON.stringify({ success: true }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' }
     });

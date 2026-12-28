@@ -1,31 +1,31 @@
 @import "tailwindcss";
 
 :root {
-  /* Base surfaces */
-  --background: 240 10% 3%;
-  --foreground: 0 0% 98%;
+  /* Base surfaces — Warm Light "Creator Studio" */
+  --background: 40 25% 98%;
+  --foreground: 222 47% 11%;
 
-  --card: 240 8% 6%;
-  --card-foreground: 0 0% 98%;
-  --popover: 240 8% 7%;
-  --popover-foreground: 0 0% 98%;
-  --secondary: 240 6% 10%;
-  --secondary-foreground: 0 0% 98%;
+  --card: 0 0% 100%;
+  --card-foreground: 222 47% 11%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222 47% 11%;
+  --secondary: 30 15% 94%;
+  --secondary-foreground: 222 47% 11%;
 
-  --muted: 240 5% 65%;
-  --muted-foreground: 240 5% 65%;
+  --muted: 215 16% 47%;
+  --muted-foreground: 215 16% 47%;
 
-  --border: 240 6% 14%;
-  --border-glass: rgba(255, 255, 255, 0.07);
-  --border-glass-hover: rgba(255, 255, 255, 0.14);
+  --border: 220 13% 89%;
+  --border-glass: rgba(15, 23, 42, 0.08);
+  --border-glass-hover: rgba(124, 58, 237, 0.25);
 
   /* Violet → magenta accent, used sparingly for CTAs and highlights */
-  --primary: 263 90% 64%;
+  --primary: 263 83% 58%;
   --primary-foreground: 0 0% 100%;
-  --accent: 300 90% 60%;
+  --accent: 300 84% 54%;
   --accent-foreground: 0 0% 100%;
 
-  --primary-glow: rgba(168, 85, 247, 0.25);
+  --primary-glow: rgba(124, 58, 237, 0.22);
 
   --radius: 0.75rem;
 }
@@ -81,14 +81,14 @@
     font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
     overflow-x: hidden;
     background-image:
-      radial-gradient(60rem 40rem at 10% -10%, rgba(139, 92, 246, 0.10), transparent 60%),
-      radial-gradient(50rem 40rem at 110% 110%, rgba(217, 70, 239, 0.06), transparent 60%);
+      radial-gradient(60rem 40rem at 10% -10%, rgba(124, 58, 237, 0.065), transparent 60%),
+      radial-gradient(50rem 40rem at 110% 110%, rgba(217, 70, 239, 0.045), transparent 60%);
     background-attachment: fixed;
   }
 
   ::selection {
-    background: rgba(168, 85, 247, 0.35);
-    color: #fff;
+    background: rgba(124, 58, 237, 0.18);
+    color: #0f172a;
   }
 
   /* Custom scrollbar */
@@ -100,43 +100,44 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(15, 23, 42, 0.15);
     border-radius: 4px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(168, 85, 247, 0.5);
+    background: rgba(124, 58, 237, 0.45);
   }
 
-  /* Dark native controls (date pickers, etc.) */
+  /* Light native controls (date pickers, etc.) */
   input, textarea, select {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   input[type="range"] {
-    accent-color: #a855f7;
+    accent-color: #7c3aed;
   }
 }
 
 @layer components {
   /* Card / panel surface */
   .glass-panel {
-    background: rgba(255, 255, 255, 0.025);
+    background: rgba(255, 255, 255, 0.85);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     border: 1px solid var(--border-glass);
-    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 10px 30px -12px rgba(15, 23, 42, 0.08);
     transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
   }
 
   /* Opt-in hover state for clickable/hoverable cards */
   .card-hover:hover {
     border-color: var(--border-glass-hover);
-    background: rgba(255, 255, 255, 0.04);
+    background: #ffffff;
+    box-shadow: 0 4px 12px 0 rgba(15, 23, 42, 0.05), 0 16px 32px -12px rgba(124, 58, 237, 0.12);
   }
 
   /* Translucent sticky app header */
   .app-header {
-    background: hsl(var(--background) / 0.7);
+    background: hsl(var(--background) / 0.82);
     backdrop-filter: blur(16px) saturate(140%);
     -webkit-backdrop-filter: blur(16px) saturate(140%);
     border-bottom: 1px solid var(--border-glass);
@@ -144,17 +145,17 @@
 
   /* Gradient CTA button */
   .btn-premium {
-    background: linear-gradient(135deg, #a855f7 0%, #d946ef 100%);
+    background: linear-gradient(135deg, #7c3aed 0%, #d946ef 100%);
     color: #ffffff;
     border: none;
     font-weight: 600;
     transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), filter 0.2s ease;
-    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.2) inset, 0 6px 20px -6px rgba(168, 85, 247, 0.6);
+    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.25) inset, 0 8px 20px -6px rgba(124, 58, 237, 0.45);
   }
   .btn-premium:hover {
     transform: translateY(-1px);
-    filter: brightness(1.08);
-    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.2) inset, 0 10px 24px -6px rgba(217, 70, 239, 0.6);
+    filter: brightness(1.06);
+    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.25) inset, 0 12px 24px -6px rgba(217, 70, 239, 0.45);
   }
   .btn-premium:active {
     transform: translateY(0);
@@ -167,7 +168,7 @@
 
   /* Gradient headline text */
   .text-gradient {
-    background-image: linear-gradient(90deg, #c084fc 0%, #e879f9 50%, #f472b6 100%);
+    background-image: linear-gradient(90deg, #7c3aed 0%, #c026d3 55%, #e11d48 100%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
@@ -180,7 +181,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: rgb(163 163 163);
+    color: rgb(100 116 139);
   }
 }
 

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/AuthContext';
 import { useRouter, useParams } from 'next/navigation';
-import { supabase } from '@/lib/supabaseClient';
+import { eventKey, fetchEvents, localEvents, withFrame } from '@/lib/campaignData';
 import { logger } from '@/lib/logger';
 import DashboardHeader from '@/components/DashboardHeader';
 import DashboardStats from '@/components/DashboardStats';
@@ -35,8 +35,8 @@ function StatusScreen({ icon: Icon, tone, title, body, action, onAction }) {
             <Icon className="w-5 h-5" />
           </div>
           <div className="flex flex-col gap-2">
-            <h1 className="text-2xl font-semibold text-white tracking-tight">{title}</h1>
-            <p className="text-neutral-400 text-sm leading-relaxed">{body}</p>
+            <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">{title}</h1>
+            <p className="text-slate-500 text-sm leading-relaxed">{body}</p>
           </div>
           <Button onClick={onAction} className="w-full mt-1">{action}</Button>
         </Card>
@@ -46,7 +46,7 @@ function StatusScreen({ icon: Icon, tone, title, body, action, onAction }) {
 }
 
 export default function CampaignAnalytics() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, supabase, loading: authLoading } = useAuth();
   const router = useRouter();
   const params = useParams();
   const campaignId = params.id;
@@ -72,76 +72,39 @@ export default function CampaignAnalytics() {
     logger.info('CampaignAnalytics', 'Loading analytics details for ID:', campaignId);
 
     try {
-      // 1. Fetch campaign
-      const { data: currentCampaign, error: campaignError } = await supabase
-        .from('campaigns')
-        .select('*')
-        .eq('id', campaignId)
-        .maybeSingle();
-
-      if (campaignError) throw campaignError;
-
-      if (!currentCampaign) {
-        logger.error('CampaignAnalytics', 'Campaign not found for ID:', campaignId);
-        setLoading(false);
-        return;
+      let current;
+      if (supabase) {
+        const { data, error } = await supabase.from('campaigns').select('*,frames(url)')
+          .eq('id', campaignId).maybeSingle();
+        if (error) throw error;
+        if (data) current = withFrame(data);
+      } else {
+        const stored = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
+        current = stored.find(item => item.id === campaignId);
       }
-
-      // Check owner permission
-      if (currentCampaign.creator_id !== user.id) {
-        logger.warn('CampaignAnalytics', 'Access denied. Owner mismatch.', { creator: currentCampaign.creator_id, user: user.id });
-        setUnauthorized(true);
-        setLoading(false);
-        return;
-      }
-
-      // Populate edit states
-      setCampaign(currentCampaign);
-      setTitle(currentCampaign.title);
-      setDescription(currentCampaign.description || '');
-      setIsPublic(currentCampaign.is_public);
-
-      // 2. Fetch participation events
-      const { data: logs, error: logsError } = await supabase
-        .from('participants')
-        .select('*')
-        .eq('campaign_id', campaignId)
-        .order('created_at', { ascending: true });
-
-      if (logsError) throw logsError;
-
+      if (!current) return setCampaign(null);
+      if (current.creator_id !== user.id) return setUnauthorized(true);
+      const logs = supabase ? await fetchEvents([campaignId], true) : localEvents(campaignId);
+      setCampaign(current);
+      setTitle(current.title);
+      setDescription(current.description || '');
+      setIsPublic(current.is_public);
       setEvents(logs);
-      logger.debug('CampaignAnalytics', 'Loaded analytics data points count:', logs.length);
-    } catch (err) {
-      logger.warn('CampaignAnalytics', 'Supabase network offline, loading analytics from local storage sandbox fallback', err.message);
-      
-      try {
-        const localCampaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
-        const foundCampaign = localCampaigns.find(c => c.id === campaignId);
-        
-        if (foundCampaign) {
-          setCampaign(foundCampaign);
-          setTitle(foundCampaign.title);
-          setDescription(foundCampaign.description || '');
-          setIsPublic(foundCampaign.is_public);
-          
-          // Load events from localStorage
-          const localEvents = JSON.parse(localStorage.getItem(`mystory_campaign_events_${campaignId}`) || '[]');
-          setEvents(localEvents);
-          logger.info('CampaignAnalytics', 'Loaded analytics from sandbox localStorage successfully', localEvents.length);
-        }
-      } catch (localErr) {
-        logger.error('CampaignAnalytics', 'Local storage analytics load failed', localErr);
-      }
+    } catch (error) {
+      logger.error('CampaignAnalytics', 'Could not load analytics', error);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (user && campaignId) {
-      fetchCampaignData();
-    }
+    if (!user || !campaignId) return;
+    fetchCampaignData();
+    const refresh = event => {
+      if (!supabase && event.key === eventKey(campaignId)) setEvents(localEvents(campaignId));
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
   }, [user, campaignId]);
 
   // Handle Settings Save
@@ -153,16 +116,15 @@ export default function CampaignAnalytics() {
     logger.info('CampaignAnalytics', 'Updating campaign settings', { title, isPublic });
 
     try {
-      const { error } = await supabase
-        .from('campaigns')
-        .update({
-          title: title.trim(),
-          description: description.trim(),
-          is_public: isPublic
-        })
-        .eq('id', campaign.id);
-
-      if (error) throw error;
+      const changes = { title: title.trim(), description: description.trim(), is_public: isPublic };
+      if (supabase) {
+        const { error } = await supabase.from('campaigns').update(changes).eq('id', campaign.id);
+        if (error) throw error;
+      } else {
+        const stored = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
+        const updated = stored.map(item => item.id === campaign.id ? { ...item, ...changes } : item);
+        localStorage.setItem('mystory_campaigns', JSON.stringify(updated));
+      }
 
       logger.info('CampaignAnalytics', 'Settings updated successfully.');
       setIsEditing(false);
@@ -187,11 +149,11 @@ export default function CampaignAnalytics() {
     });
   };
 
-  if (authLoading || loading) {
+  if (authLoading || (user && loading)) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground gap-4">
-        <div className="w-10 h-10 rounded-full border-[3px] border-purple-500/25 border-t-purple-400 animate-spin"></div>
-        <p className="text-sm text-neutral-400">Loading campaign analytics…</p>
+        <div className="w-10 h-10 rounded-full border-[3px] border-purple-500/25 border-t-purple-600 animate-spin"></div>
+        <p className="text-sm text-slate-500">Loading campaign analytics…</p>
       </div>
     );
   }
@@ -201,7 +163,7 @@ export default function CampaignAnalytics() {
     return (
       <StatusScreen
         icon={Lock}
-        tone="bg-rose-500/10 ring-rose-500/25 text-rose-300"
+        tone="bg-rose-100 ring-rose-200 text-rose-600"
         title="Access Denied"
         body={unauthorized
           ? 'You do not have permission to view this campaign. Analytics are private to the campaign organiser.'
@@ -216,7 +178,7 @@ export default function CampaignAnalytics() {
     return (
       <StatusScreen
         icon={Info}
-        tone="bg-white/[0.06] ring-white/10 text-neutral-300"
+        tone="bg-slate-100 ring-slate-200 text-slate-600"
         title="Campaign Not Found"
         body="We couldn't find a campaign with this ID. It may have been deleted or archived."
         action="Return to Dashboard"
@@ -233,25 +195,25 @@ export default function CampaignAnalytics() {
         <PageContainer className="flex flex-col gap-6 sm:gap-8">
         
         {/* Navigation Breadcrumbs */}
-        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-neutral-500 min-w-0">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-slate-500 min-w-0">
           <button 
             onClick={() => router.push('/dashboard')}
-            className="hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            className="hover:text-slate-900 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             Dashboard
           </button>
-          <ChevronRight className="w-3.5 h-3.5 shrink-0 text-neutral-700" />
+          <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-300" />
           <span className="truncate">{campaign.title}</span>
-          <ChevronRight className="w-3.5 h-3.5 shrink-0 text-neutral-700" />
-          <span className="text-neutral-200 shrink-0">Analytics</span>
+          <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-300" />
+          <span className="text-slate-900 font-medium shrink-0">Analytics</span>
         </nav>
 
         {/* Campaign Header panel */}
         <Card className="p-5 sm:p-6 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
           
           <div className="flex items-start gap-4 min-w-0">
-            <div className="w-16 h-16 rounded-xl overflow-hidden ring-1 ring-white/10 bg-neutral-950 flex items-center justify-center shrink-0">
+            <div className="w-16 h-16 rounded-xl overflow-hidden ring-1 ring-slate-200 bg-slate-50 flex items-center justify-center shrink-0">
               <img 
                 src={campaign.frame_url} 
                 alt="" 
@@ -262,20 +224,20 @@ export default function CampaignAnalytics() {
             
             <div className="flex flex-col gap-1.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-semibold text-white tracking-tight">{campaign.title}</h1>
-                <span className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xxs font-medium ring-1 ring-inset ${campaign.is_active ? 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/25' : 'bg-neutral-500/10 text-neutral-300 ring-neutral-500/25'}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${campaign.is_active ? 'bg-emerald-400' : 'bg-neutral-400'}`}></span>
+                <h1 className="text-xl font-semibold text-slate-900 tracking-tight">{campaign.title}</h1>
+                <span className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xxs font-medium ring-1 ring-inset ${campaign.is_active ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${campaign.is_active ? 'bg-emerald-500' : 'bg-slate-400'}`}></span>
                   {campaign.is_active ? 'Active' : 'Paused'}
                 </span>
-                <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-xxs font-medium ring-1 ring-inset ring-white/10 bg-white/[0.04] text-neutral-300">
+                <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-xxs font-medium ring-1 ring-inset ring-slate-200 bg-slate-50 text-slate-600">
                   {campaign.is_public ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
                   {campaign.is_public ? 'Public' : 'Private'}
                 </span>
               </div>
-              <p className="text-sm text-neutral-400 line-clamp-2 max-w-xl" title={campaign.description}>
+              <p className="text-sm text-slate-600 line-clamp-2 max-w-xl" title={campaign.description}>
                 {campaign.description || 'No description provided.'}
               </p>
-              <div className="flex items-center gap-1.5 text-xs text-neutral-500">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500">
                 <Calendar className="w-3.5 h-3.5" />
                 <span>{new Date(campaign.start_date).toLocaleDateString()} – {new Date(campaign.end_date).toLocaleDateString()}</span>
               </div>
@@ -285,7 +247,7 @@ export default function CampaignAnalytics() {
           {/* Quick Actions */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button onClick={handleCopyLink} variant="secondary" size="sm">
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Copied' : 'Copy Link'}
             </Button>
             <Button
@@ -303,8 +265,8 @@ export default function CampaignAnalytics() {
         {/* Settings Editing Drawer */}
         {isEditing && (
           <Card className="p-5 sm:p-6 animate-slide-up">
-            <h2 className="text-base font-semibold text-white flex items-center gap-2">
-              <Settings className="w-4 h-4 text-purple-300" />
+            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Settings className="w-4 h-4 text-purple-600" />
               Campaign Settings
             </h2>
             
@@ -341,7 +303,7 @@ export default function CampaignAnalytics() {
                 />
               </Field>
 
-              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 border-t border-white/[0.06] pt-5">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 border-t border-slate-200 pt-5">
                 <Button type="button" variant="secondary" onClick={() => setIsEditing(false)}>
                   Cancel
                 </Button>
@@ -355,7 +317,7 @@ export default function CampaignAnalytics() {
         )}
 
         {/* Data Aggregations Visual Display */}
-        <DashboardStats events={events} />
+        <DashboardStats events={events} baseline={supabase ? undefined : campaign.stats} />
 
         </PageContainer>
       </main>

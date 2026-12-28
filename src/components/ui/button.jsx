@@ -12,13 +12,13 @@ export const Button = React.forwardRef(({
 
   const variants = {
     default: "btn-premium text-white",
-    secondary: "bg-white/[0.06] hover:bg-white/10 text-neutral-200 border border-white/[0.08] hover:border-white/15",
-    outline: "border border-white/10 hover:border-white/20 bg-transparent hover:bg-white/[0.04] text-neutral-200",
-    ghost: "text-neutral-400 hover:text-white hover:bg-white/[0.06]",
-    "ghost-danger": "text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10",
-    light: "bg-white text-neutral-950 hover:bg-neutral-200 shadow-sm",
-    accent: "border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/15 hover:border-purple-500/50 text-purple-200",
-    danger: "bg-rose-500/10 hover:bg-rose-500/15 text-rose-400 hover:text-rose-300 border border-rose-500/20 hover:border-rose-500/40",
+    secondary: "bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-200/80 hover:border-slate-300",
+    outline: "border border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50 text-slate-700",
+    ghost: "text-slate-600 hover:text-slate-900 hover:bg-slate-100",
+    "ghost-danger": "text-slate-500 hover:text-rose-600 hover:bg-rose-50",
+    light: "bg-slate-900 text-white hover:bg-slate-800 shadow-sm",
+    accent: "border border-purple-200 bg-purple-50 hover:bg-purple-100/80 hover:border-purple-300 text-purple-700",
+    danger: "bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 border border-rose-200 hover:border-rose-300",
   };
 
   const sizes = {

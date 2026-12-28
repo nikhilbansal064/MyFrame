@@ -77,7 +77,7 @@ export const DropdownMenuContent = React.forwardRef(({ className = "", children,
   return (
     <div
       ref={ref}
-      className={`absolute ${alignClass} mt-2 w-56 rounded-xl border border-white/10 bg-neutral-950 p-1 text-white shadow-2xl shadow-black/60 focus:outline-none z-50 animate-scale-in ${className}`}
+      className={`absolute ${alignClass} mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1 text-slate-900 shadow-xl shadow-slate-900/10 focus:outline-none z-50 animate-scale-in ${className}`}
       {...props}
     >
       {children}
@@ -99,7 +99,7 @@ export const DropdownMenuItem = React.forwardRef(({ className = "", children, on
       ref={ref}
       type="button"
       onClick={handleClick}
-      className={`flex w-full items-center rounded-lg gap-2 px-3 py-2 text-sm text-neutral-300 hover:text-white hover:bg-white/[0.06] transition-colors text-left font-medium cursor-pointer ${className}`}
+      className={`flex w-full items-center rounded-lg gap-2 px-3 py-2 text-sm text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition-colors text-left font-medium cursor-pointer ${className}`}
       {...props}
     >
       {children}

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/AuthContext';
-import { supabase } from '@/lib/supabaseClient';
+import { createFrame } from '@/lib/campaignData';
 import { logger } from '@/lib/logger';
 import { X, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Field, FrameDropzone, DateRangeFields, VisibilityToggle } from '@/components/CampaignFormFields';
 
 export default function CampaignCreator({ onClose }) {
-  const { user } = useAuth();
+  const { user, supabase } = useAuth();
   
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -26,7 +26,7 @@ export default function CampaignCreator({ onClose }) {
   const [checkingSlug, setCheckingSlug] = useState(false);
   const [slugAvailable, setSlugAvailable] = useState(null); // null, true, false
   const [submitting, setSubmitting] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
+  const [frameBusy, setFrameBusy] = useState(false);
 
   // Set default dates on render (Start: now, End: 7 days later)
   useEffect(() => {
@@ -66,6 +66,11 @@ export default function CampaignCreator({ onClose }) {
       logger.debug('CampaignCreator', 'Checking slug availability:', slug);
       
       try {
+        if (!supabase) {
+          const campaigns = JSON.parse(localStorage.getItem('mystory_campaigns') || '[]');
+          setSlugAvailable(!campaigns.some(c => c.slug === slug));
+          return;
+        }
         const { data, error } = await supabase
           .from('campaigns')
           .select('id')
@@ -93,56 +98,20 @@ export default function CampaignCreator({ onClose }) {
       } finally {
         setCheckingSlug(false);
       }
-    }, 600); // 600ms debounce
+    }, supabase ? 600 : 100);
 
     return () => clearTimeout(checkTimer);
-  }, [slug]);
+  }, [slug, supabase]);
 
-  // Handle transparent PNG upload and verification
-  const handleFileChange = (file) => {
-    if (!file) return;
-
-    if (file.type !== 'image/png') {
-      alert('Invalid file format. The campaign frame overlay MUST be a transparent PNG file.');
-      return;
-    }
-
-    setFrameFile(file);
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setFramePreview(reader.result);
-      logger.debug('CampaignCreator', 'Frame PNG file loaded for preview');
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleDragOver = (e) => {
-    e.preventDefault();
-    setDragOver(true);
-  };
-
-  const handleDragLeave = () => {
-    setDragOver(false);
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileChange(e.dataTransfer.files[0]);
-    }
-  };
-
-  // Handle Form Submission
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!user) return;
+    if (!user || frameBusy) return;
 
     // Strict Validations
     if (!title.trim()) return alert('Please enter a campaign title.');
     if (!slug) return alert('Please provide a campaign URL slug.');
     if (slugAvailable === false) return alert('The campaign URL slug is already taken. Please enter a different one.');
-    if (!frameFile) return alert('Please upload a transparent PNG frame.');
+    if (!frameFile) return alert('Please upload a frame with a photo window.');
     if (new Date(startDate) >= new Date(endDate)) {
       return alert('The expiry date must be after the starting go-live date.');
     }
@@ -151,55 +120,7 @@ export default function CampaignCreator({ onClose }) {
     logger.info('CampaignCreator', 'Submitting new campaign', { title, slug });
 
     try {
-      // 1. Upload transparent PNG frame to Supabase Storage Bucket
-      const fileExt = frameFile.name.split('.').pop();
-      const fileName = `${user.id}/${slug}_${Date.now()}.${fileExt}`;
-      const filePath = `frames/${fileName}`;
-
-      logger.info('CampaignCreator', 'Uploading frame to storage paths:', filePath);
-
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('campaign-frames')
-        .upload(filePath, frameFile, {
-          cacheControl: '3600',
-          upsert: true
-        });
-
-      if (uploadError) throw uploadError;
-
-      // 2. Construct public CDN storage asset URL
-      const { data: { publicUrl } } = supabase.storage
-        .from('campaign-frames')
-        .getPublicUrl(filePath);
-
-      logger.info('CampaignCreator', 'Frame uploaded, CDN URL:', publicUrl);
-
-      // 3. Save campaign record to database
-      const { error: dbError } = await supabase
-        .from('campaigns')
-        .insert({
-          slug,
-          creator_id: user.id,
-          title: title.trim(),
-          description: description.trim(),
-          frame_url: publicUrl,
-          start_date: new Date(startDate).toISOString(),
-          end_date: new Date(endDate).toISOString(),
-          is_public: isPublic,
-          is_active: true,
-          settings: {},
-          metadata: {}
-        });
-
-      if (dbError) throw dbError;
-
-      logger.info('CampaignCreator', 'Campaign successfully created!', slug);
-      alert('Campaign launched successfully! You can now copy and share the link.');
-      onClose();
-    } catch (err) {
-      logger.warn('CampaignCreator', 'Database connection failed, saving campaign to local storage sandbox fallback', err.message);
-      
-      try {
+      if (!supabase) {
         // Fallback: Save campaign in local storage using framePreview (Data URL) as the frame_url
         const newCampaign = {
           id: `local-${Date.now()}`,
@@ -224,10 +145,57 @@ export default function CampaignCreator({ onClose }) {
         logger.info('CampaignCreator', 'Campaign successfully saved to local storage sandbox!', slug);
         alert('Campaign launched successfully (Offline sandbox mode)! You can now copy and share the link.');
         onClose();
-      } catch (localErr) {
-        logger.error('CampaignCreator', 'Local storage save failed', localErr);
-        alert('Failed to launch campaign. Please verify your fields.');
+        return;
       }
+
+      // 1. Upload transparent PNG frame to Supabase Storage Bucket
+      const fileExt = frameFile.name.split('.').pop();
+      const fileName = `${user.id}/${slug}_${Date.now()}.${fileExt}`;
+      const filePath = `frames/${fileName}`;
+
+      logger.info('CampaignCreator', 'Uploading frame to storage paths:', filePath);
+
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from('campaign-frames')
+        .upload(filePath, frameFile, {
+          cacheControl: '3600',
+          upsert: true
+        });
+
+      if (uploadError) throw uploadError;
+
+      // 2. Construct public CDN storage asset URL
+      const { data: { publicUrl } } = supabase.storage
+        .from('campaign-frames')
+        .getPublicUrl(filePath);
+
+      logger.info('CampaignCreator', 'Frame uploaded, CDN URL:', publicUrl);
+
+      const frameId = await createFrame(publicUrl, user.id, isPublic);
+      const { error: dbError } = await supabase
+        .from('campaigns')
+        .insert({
+          slug,
+          creator_id: user.id,
+          title: title.trim(),
+          description: description.trim(),
+          frame_id: frameId,
+          start_date: new Date(startDate).toISOString(),
+          end_date: new Date(endDate).toISOString(),
+          is_public: isPublic,
+          is_active: true,
+          settings: {},
+          metadata: {}
+        });
+
+      if (dbError) throw dbError;
+
+      logger.info('CampaignCreator', 'Campaign successfully created!', slug);
+      alert('Campaign launched successfully! You can now copy and share the link.');
+      onClose();
+    } catch (err) {
+      logger.error('CampaignCreator', 'Campaign creation failed', err);
+      alert('Could not save this campaign. Check available storage and your connection.');
     } finally {
       setSubmitting(false);
     }
@@ -238,7 +206,7 @@ export default function CampaignCreator({ onClose }) {
       <DialogContent flush className="max-w-2xl">
         
         {/* Header */}
-        <DialogHeader className="pl-6 pr-14 sm:pl-8 pt-6 sm:pt-7 pb-5 border-b border-white/[0.06]">
+        <DialogHeader className="pl-6 pr-14 sm:pl-8 pt-6 sm:pt-7 pb-5 border-b border-slate-200">
           <DialogTitle>Launch Campaign</DialogTitle>
           <DialogDescription>Upload your frame, choose a link and set when it goes live.</DialogDescription>
         </DialogHeader>
@@ -248,17 +216,16 @@ export default function CampaignCreator({ onClose }) {
           <div className="flex flex-col gap-6 px-6 sm:px-8 py-6">
           
             {/* Frame File Uploader */}
-            <Field label="Frame overlay (transparent PNG)">
+            <Field label="Frame overlay (PNG, JPG or WebP)">
               <FrameDropzone
                 inputId="frame-file-input"
                 framePreview={framePreview}
                 frameFile={frameFile}
-                dragOver={dragOver}
-                onFile={handleFileChange}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                hint="Must be a transparent PNG, ideally 1080×1080px (square)."
+                onBusyChange={setFrameBusy}
+                onFile={(file, preview) => {
+                  setFrameFile(file);
+                  setFramePreview(preview);
+                }}
               />
             </Field>
 
@@ -285,7 +252,7 @@ export default function CampaignCreator({ onClose }) {
                 extra={checkingSlug && <span className="w-3 h-3 rounded-full border-2 border-purple-500/30 border-t-purple-400 animate-spin"></span>}
               >
                 <div className="relative flex items-center">
-                  <span className="absolute left-3.5 text-sm text-neutral-500 select-none pointer-events-none">/c/</span>
+                  <span className="absolute left-3.5 text-sm text-slate-400 select-none pointer-events-none">/c/</span>
                   <Input 
                     id="slug"
                     name="slug"
@@ -297,17 +264,17 @@ export default function CampaignCreator({ onClose }) {
                     onChange={handleSlugChange}
                     className={`pl-9 pr-10 ${
                       slugAvailable === true 
-                        ? 'border-emerald-500/40 focus-visible:border-emerald-500/60 focus-visible:ring-emerald-500/15' 
+                        ? 'border-emerald-500/60 focus-visible:border-emerald-500 focus-visible:ring-emerald-500/15' 
                         : slugAvailable === false 
-                          ? 'border-rose-500/40 focus-visible:border-rose-500/60 focus-visible:ring-rose-500/15' 
+                          ? 'border-rose-500/60 focus-visible:border-rose-500 focus-visible:ring-rose-500/15' 
                           : ''
                     }`}
                   />
                   
                   {/* Visual Verification Indicators */}
                   <div className="absolute right-3.5 flex items-center pointer-events-none">
-                    {slugAvailable === true && <Check className="w-4 h-4 text-emerald-400" />}
-                    {slugAvailable === false && <X className="w-4 h-4 text-rose-400" />}
+                    {slugAvailable === true && <Check className="w-4 h-4 text-emerald-600" />}
+                    {slugAvailable === false && <X className="w-4 h-4 text-rose-600" />}
                   </div>
                 </div>
               </Field>
@@ -344,7 +311,7 @@ export default function CampaignCreator({ onClose }) {
           </div>
 
           {/* Actions */}
-          <DialogFooter className="sticky bottom-0 px-6 sm:px-8 py-4 border-t border-white/[0.06] bg-neutral-950/95 backdrop-blur">
+          <DialogFooter className="sticky bottom-0 px-6 sm:px-8 py-4 border-t border-slate-200 bg-white/95 backdrop-blur">
             <Button 
               type="button" 
               disabled={submitting}
@@ -355,7 +322,7 @@ export default function CampaignCreator({ onClose }) {
             </Button>
             <Button 
               type="submit" 
-              disabled={submitting || slugAvailable !== true}
+              disabled={frameBusy || submitting || slugAvailable !== true}
             >
               {submitting ? (
                 <>

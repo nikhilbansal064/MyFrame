@@ -1,32 +1,27 @@
-import { createClient } from '@supabase/supabase-js';
+import { cache } from 'react';
+import { supabase } from '@/lib/supabaseClient';
+import { withFrame } from '@/lib/campaignData';
 import CampaignParticipantClient from '@/components/CampaignParticipantClient';
 import { logger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
 
-// Initialise a direct database client for Server Components
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-
-const supabaseServer = (supabaseUrl && supabaseAnonKey)
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
+// Metadata and page rendering share one lookup per request.
+const loadCampaign = cache(async slug => {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .rpc('get_campaign_by_slug', { p_slug: slug })
+    .maybeSingle();
+  if (error) logger.error('CampaignPageServer', 'Campaign lookup failed', error);
+  return data ? withFrame(data) : null;
+});
 
 // Dynamic Server-Side SEO & Social Card Preview Tags Generation
 export async function generateMetadata({ params }) {
   const { slug } = await params; // Await params promise for Next.js 15+ compatibility
   
-  if (!supabaseServer) {
-    return { title: 'Configuration Missing | My Story' };
-  }
-
   try {
-    const { data: campaign } = await supabaseServer
-      .from('campaigns')
-      .select('*')
-      .eq('slug', slug)
-      .maybeSingle();
-
+    const campaign = await loadCampaign(slug);
     if (!campaign) {
       return {
         title: 'Campaign Not Found | My Story',
@@ -40,6 +35,7 @@ export async function generateMetadata({ params }) {
     return {
       title: titleStr,
       description: descStr,
+      ...(campaign.is_public === false ? { robots: { index: false, follow: false } } : {}),
       openGraph: {
         title: titleStr,
         description: descStr,
@@ -64,30 +60,6 @@ export async function generateMetadata({ params }) {
 export default async function CampaignPage({ params }) {
   const { slug } = await params; // Await params promise for Next.js 15+ compatibility
   
-  if (!supabaseServer) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen text-center px-6 gap-2 bg-background text-foreground">
-        <h1 className="text-2xl font-semibold tracking-tight text-white">Database Configuration Error</h1>
-        <p className="text-sm text-neutral-400 max-w-sm leading-relaxed">Supabase connection keys are not configured on the Next.js server. Please check your variables.</p>
-      </div>
-    );
-  }
-
-  logger.info('CampaignPageServer', 'Rendering dynamic SSR page for slug:', slug);
-
-  let campaign = null;
-  try {
-    const { data, error } = await supabaseServer
-      .from('campaigns')
-      .select('*')
-      .eq('slug', slug)
-      .maybeSingle();
-
-    if (error) throw error;
-    campaign = data;
-  } catch (err) {
-    logger.error('CampaignPageServer', 'Database fetch failed', err);
-  }
-
-  return <CampaignParticipantClient campaign={campaign} />;
+  const campaign = await loadCampaign(slug);
+  return <CampaignParticipantClient key={slug} slug={slug} campaign={campaign} />;
 }
